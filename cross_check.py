@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime, timedelta
 import sys
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 from prodcal_ics import load_years
 
@@ -15,17 +17,20 @@ CODES = {None: "0", "holiday": "1", "dayoff": "1", "shortened": "2"}
 CODE_NAMES = {"0": "workday", "1": "day off", "2": "shortened workday"}
 
 
-def fetch_codes(year: int) -> str | None:
-    try:
-        r = requests.get(ISDAYOFF_URL, params={"year": year, "cc": "ru", "pre": 1}, timeout=20)
-        if r.status_code == 404:
-            print(f"::warning::isdayoff.ru has no calendar for {year}, not compared")
-            return None
-        r.raise_for_status()
-    except requests.RequestException as e:
-        print(f"::warning::isdayoff.ru is unavailable, {year} not compared: {type(e).__name__}")
+def make_session() -> requests.Session:
+    session = requests.Session()
+    retries = Retry(total=3, backoff_factor=5, status_forcelist=[429, 500, 502, 503, 504])
+    session.mount("https://", HTTPAdapter(max_retries=retries))
+    return session
+
+
+def fetch_codes(session: requests.Session, year: int, current_year: int) -> str | None:
+    r = session.get(ISDAYOFF_URL, params={"year": year, "cc": "ru", "pre": 1}, timeout=20)
+    if r.status_code == 404 and year > current_year:
+        print(f"::warning::isdayoff.ru has no calendar for {year} yet, not compared")
         return None
 
+    r.raise_for_status()
     return r.text
 
 
@@ -47,20 +52,25 @@ def find_mismatches(year: int, months: list[dict], codes: str) -> list[str]:
 
 def main() -> int:
     current_year = datetime.now(UTC).year
-    mismatches: list[str] = []
+    session = make_session()
+    errors: list[str] = []
 
     for year, months in load_years(current_year, current_year + 1, current_year).items():
-        codes = fetch_codes(year)
+        try:
+            codes = fetch_codes(session, year, current_year)
+        except requests.RequestException as e:
+            errors.append(f"isdayoff.ru is unavailable, {year} not compared: {type(e).__name__}")
+            continue
         if codes is None:
             continue
         found = find_mismatches(year, months, codes)
         print(f"{year}: compared {len(codes)} days, {len(found)} differ")
-        mismatches.extend(found)
+        errors.extend(found)
 
-    for mismatch in mismatches:
-        print(f"::error::{mismatch}")
+    for error in errors:
+        print(f"::error::{error}")
 
-    return 1 if mismatches else 0
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":

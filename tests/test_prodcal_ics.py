@@ -87,6 +87,26 @@ class ParseCalendarTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             prodcal_ics.parse_calendar(2027, content)
 
+    def test_rejects_a_calendar_without_holidays(self):
+        with self.assertRaises(RuntimeError):
+            prodcal_ics.parse_calendar(2027, b'<calendar year="2027"><days/></calendar>')
+
+
+class LoadYearsTests(unittest.TestCase):
+    def load_with_404_from(self, first_missing: int) -> dict[int, list[dict]]:
+        def parse_year(year: int) -> list[dict] | None:
+            return [{1: "holiday"}] if year < first_missing else None
+
+        with mock.patch.object(prodcal_ics, "parse_year", side_effect=parse_year):
+            return prodcal_ics.load_years(2026, 2028, current_year=2027)
+
+    def test_missing_next_year_ends_the_feed_at_the_current_year(self):
+        self.assertEqual(list(self.load_with_404_from(2028)), [2026, 2027])
+
+    def test_missing_current_year_fails_instead_of_publishing_a_shorter_feed(self):
+        with self.assertRaises(RuntimeError):
+            self.load_with_404_from(2027)
+
 
 class ParseYearTests(unittest.TestCase):
     def test_unpublished_year_returns_none(self):
@@ -99,6 +119,17 @@ class ParseYearTests(unittest.TestCase):
         self.assertEqual(
             get.call_args.args[0],
             "https://raw.githubusercontent.com/xmlcalendar/data/master/ru/2028/calendar.xml",
+        )
+
+
+class GenerateEventsTests(unittest.TestCase):
+    def test_days_off_show_as_busy_and_shortened_workdays_as_free(self):
+        months = prodcal_ics.parse_calendar(2027, CALENDAR_2027)
+        events = prodcal_ics.generate_events(2027, months)
+
+        self.assertEqual(
+            {(str(e["SUMMARY"]), str(e["TRANSP"])) for e in events},
+            {("Holiday", "OPAQUE"), ("Day off", "OPAQUE"), ("* Shortened workday", "TRANSPARENT")},
         )
 
 

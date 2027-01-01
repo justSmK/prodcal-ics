@@ -117,12 +117,13 @@ def split_chunks(run: list[int]) -> list[list[int]]:
     return [run[i:i + MAX_SPAN_DAYS] for i in range(0, len(run), MAX_SPAN_DAYS)]
 
 
-def make_event(year, month, d1, d2, summary):
+def make_event(year, month, d1, d2, summary, transp):
     e = Event()
     e.add("summary", summary)
     e.add("dtstart", datetime(year, month, d1).date())
     e.add("dtend", datetime(year, month, d2).date() + timedelta(days=1))
     e.add("dtstamp", datetime.now(UTC))
+    e.add("transp", transp)
     e.add("uid", f"ru-prodcal-{year}{month:02d}{d1:02d}-{d2:02d}-{summary.lower().replace(' ', '-')}")
     return e
 
@@ -131,17 +132,17 @@ def generate_events(year: int, months: list[dict]) -> list[Event]:
     events: list[Event] = []
 
     for month, days_map in enumerate(months, start=1):
-        for kind, summary in [
-            ("holiday", "Holiday"),
-            ("dayoff", "Day off"),
-            ("shortened", "* Shortened workday"),
+        for kind, summary, transp in [
+            ("holiday", "Holiday", "OPAQUE"),
+            ("dayoff", "Day off", "OPAQUE"),
+            ("shortened", "* Shortened workday", "TRANSPARENT"),
         ]:
             days = [d for d, k in days_map.items() if k == kind]
 
             for run in group_consecutive(days):
                 for chunk in split_chunks(run):
                     events.append(
-                        make_event(year, month, chunk[0], chunk[-1], summary)
+                        make_event(year, month, chunk[0], chunk[-1], summary, transp)
                     )
 
     return events

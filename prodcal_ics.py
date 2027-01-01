@@ -58,6 +58,9 @@ def parse_calendar(year: int, content: bytes) -> list[dict[int, str]]:
         month, day = (int(part) for part in node.attrib["d"].split("."))
         listed[date(year, month, day)] = classify_day(node)
 
+    if "holiday" not in listed.values():
+        raise RuntimeError(f"Calendar for year {year} lists no holidays")
+
     months: list[dict[int, str]] = [{} for _ in range(12)]
     day = date(year, 1, 1)
     while day.year == year:
@@ -77,6 +80,21 @@ def parse_year(year: int) -> list[dict] | None:
     months = parse_calendar(year, content)
     logging.info("Parsed calendar for year %d", year)
     return months
+
+
+def load_years(start_year: int, end_year: int, current_year: int) -> dict[int, list[dict]]:
+    months_by_year: dict[int, list[dict]] = {}
+
+    for year in range(start_year, end_year + 1):
+        months = parse_year(year)
+        if months is None:
+            if year <= current_year:
+                raise RuntimeError(f"No calendar for year {year}, which must already be published")
+            logging.info("Stopping at year %d (no data yet)", year)
+            break
+        months_by_year[year] = months
+
+    return months_by_year
 
 
 def group_consecutive(days: list[int]) -> list[list[int]]:
@@ -159,16 +177,11 @@ def main():
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    events: list[Event] = []
-    years: list[int] = []
+    months_by_year = load_years(args.start_year, args.end_year, datetime.now(UTC).year)
 
-    for year in range(args.start_year, args.end_year + 1):
-        months = parse_year(year)
-        if not months:
-            logging.info("Stopping at year %d (no data yet)", year)
-            break
+    events: list[Event] = []
+    for year, months in months_by_year.items():
         events.extend(generate_events(year, months))
-        years.append(year)
 
     cal = build_calendar(events)
 
@@ -177,7 +190,7 @@ def main():
 
     if args.years_out:
         with open(args.years_out, "w", encoding="utf-8") as f:
-            json.dump(years, f)
+            json.dump(list(months_by_year), f)
 
 
 if __name__ == "__main__":
